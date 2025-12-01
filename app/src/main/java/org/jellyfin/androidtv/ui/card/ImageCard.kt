@@ -101,7 +101,6 @@ fun ImageCard(
 						url = mainImageUrl,
 						scaleType = scaleType,
 						modifier = Modifier
-							.fillMaxWidth()
 							.aspectRatio(aspectRatio)
 
 					)
@@ -172,7 +171,7 @@ fun ImageCard(
 							.align(Alignment.BottomCenter)
 							.fillMaxWidth()
 							.height(4.dp)
-							.background(Color.Gray)
+							.background(Color.DarkGray.copy(alpha = 0.5f))
                     ) {
                         Box(
                             modifier = Modifier
