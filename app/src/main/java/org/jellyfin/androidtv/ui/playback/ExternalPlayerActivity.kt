@@ -14,6 +14,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.data.model.DataRefreshService
+import org.jellyfin.androidtv.data.repository.ExternalAppRepository
+import org.jellyfin.androidtv.util.componentName
 import org.jellyfin.androidtv.util.sdk.getDisplayName
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.playStateApi
@@ -54,6 +56,12 @@ class ExternalPlayerActivity : FragmentActivity() {
 		private const val API_MX_SUBS = "subs"
 		private const val API_MX_SUBS_NAME = "subs.name"
 		private const val API_MX_SUBS_FILENAME = "subs.filename"
+		private const val API_MX_RESULT_ID = "com.mxtech.intent.result.VIEW"
+		private const val API_MX_RESULT_END_BY = "end_by"
+		private const val API_MX_RESULT_END_BY_PLAYBACK_COMPLETION = "playback_completion"
+
+		// https://mpv-android.github.io/mpv-android/intent.html
+		private const val API_MPV_RESULT_ID = "is.xyz.mpv.MPVActivity.result"
 
 		// https://wiki.videolan.org/Android_Player_Intents/
 		private const val API_VLC_SUBTITLES = "subtitles_location"
@@ -65,6 +73,7 @@ class ExternalPlayerActivity : FragmentActivity() {
 		private const val API_VIMU_RESUME = "forceresume"
 		private const val API_VIMU_RESULT_ID = "net.gtvbox.videoplayer.result"
 		private const val API_VIMU_RESULT_ERROR = 4
+		private const val API_VIMU_RESULT_PLAYBACK_COMPLETED = 1
 
 		// The extra keys used by various video players to read the end position
 		private val resultPositionExtras = arrayOf(API_MX_RESULT_POSITION, API_VLC_RESULT_POSITION)
@@ -72,6 +81,7 @@ class ExternalPlayerActivity : FragmentActivity() {
 
 	private val videoQueueManager by inject<VideoQueueManager>()
 	private val dataRefreshService by inject<DataRefreshService>()
+	private val externalAppRepository by inject<ExternalAppRepository>()
 	private val api by inject<ApiClient>()
 
 	private val playVideoLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -82,7 +92,7 @@ class ExternalPlayerActivity : FragmentActivity() {
 			Toast.makeText(this, R.string.video_error_unknown_error, Toast.LENGTH_LONG).show()
 			finish()
 		} else {
-			onItemFinished(result.data)
+			onItemFinished(result.data, result.resultCode)
 		}
 	}
 
@@ -155,6 +165,12 @@ class ExternalPlayerActivity : FragmentActivity() {
 				else -> null
 			}
 
+			// Set configured app to launch
+			externalAppRepository
+				.getCurrentExternalPlayerApp(this@ExternalPlayerActivity)
+				?.componentName
+				?.let(::setComponent)
+
 			setDataAndTypeAndNormalize(url.toUri(), mediaType)
 
 			putExtra(API_MX_SEEK_POSITION, position.inWholeMilliseconds.toInt())
@@ -183,7 +199,7 @@ class ExternalPlayerActivity : FragmentActivity() {
 	}
 
 
-	private fun onItemFinished(result: Intent?) {
+	private fun onItemFinished(result: Intent?, resultCode: Int) {
 		if (currentItem == null) {
 			Toast.makeText(this@ExternalPlayerActivity, R.string.video_error_unknown_error, Toast.LENGTH_LONG).show()
 			finish()
@@ -199,8 +215,15 @@ class ExternalPlayerActivity : FragmentActivity() {
 			else null
 		}
 
+		val playbackCompleted = when (result?.action) {
+			API_MX_RESULT_ID -> extras?.getString(API_MX_RESULT_END_BY) == API_MX_RESULT_END_BY_PLAYBACK_COMPLETION
+			API_MPV_RESULT_ID -> endPosition == null
+			API_VIMU_RESULT_ID -> resultCode == API_VIMU_RESULT_PLAYBACK_COMPLETED
+			else -> false
+		}
+
 		val runtime = (mediaSource.runTimeTicks ?: item.runTimeTicks)?.ticks
-		val shouldPlayNext = runtime != null && endPosition != null && endPosition >= (runtime * 0.9)
+		val shouldPlayNext = playbackCompleted || (runtime != null && endPosition != null && endPosition >= (runtime * 0.9))
 
 		lifecycleScope.launch {
 			runCatching {
@@ -209,7 +232,7 @@ class ExternalPlayerActivity : FragmentActivity() {
 						PlaybackStopInfo(
 							itemId = item.id,
 							mediaSourceId = mediaSource.id,
-							positionTicks = endPosition?.inWholeTicks,
+							positionTicks = if (endPosition == null && playbackCompleted) runtime?.inWholeTicks else endPosition?.inWholeTicks,
 							failed = false,
 						)
 					)
